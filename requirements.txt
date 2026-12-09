@@ -1,0 +1,8 @@
+﻿PySide6>=6.6
+pandas>=2.1
+numpy>=1.26
+scipy>=1.11
+chardet>=3.0.0
+openpyxl>=3.1
+python-calamine>=0.2
+pyarrow>=14

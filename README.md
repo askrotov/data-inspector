@@ -1,10 +1,12 @@
 ﻿# Data Inspector
 
 [![CI](https://github.com/askrotov/data-inspector/actions/workflows/ci.yml/badge.svg)](https://github.com/askrotov/data-inspector/actions/workflows/ci.yml)
-![Python](https://img.shields.io/badge/python-3.10%20%7C%203.11%20%7C%203.12%20%7C%203.13%20%7C%203.14-blue)
+![Python](https://img.shields.io/badge/python-3.11%20%7C%203.12%20%7C%203.13%20%7C%203.14-blue)
 ![License](https://img.shields.io/badge/license-MIT-green)
 
-A desktop tool for inspecting a directory tree of tabular data files, loading the selected files into pandas, analyzing and cleaning them, and comparing statistics across processing stages. Built on PySide6, pandas, numpy and scipy. There is also a headless mode for scripts and cron jobs.
+A desktop tool for inspecting a directory tree of tabular data files, loading the selected files into pandas, analyzing and cleaning them, and comparing statistics across processing stages. Built on PySide6, pandas, numpy, scipy and matplotlib. There is also a headless mode for scripts and cron jobs.
+
+Visual tour with screenshots: docs/PRESENTATION.md
 
 Russian interface and documentation: [README_ru.md](README_ru.md).
 
@@ -19,18 +21,23 @@ Raw measurement exports usually arrive as a pile of csv, txt and xlsx files spre
 - automatic detection of encoding, column separator and decimal separator, with manual override
 - csv, txt and xlsx input, every non-empty sheet becomes a separate table
 - virtual table view, a million-row table opens without copying cells into widgets
+- matplotlib plot tab in the view window: chosen X and Y columns, red outlier crosses, blue circles on filled cells, orange ticks on gaps, the spline fit line, PNG export
+- manual mark editing: with the edit mode switched on, a click on a plot point adds or removes its outlier flag
 - transposition that moves the first column into the header, without mutating the source
 - per column statistics: count, mean, std, min, max, median, q25, q75, skew, kurtosis; for categorical columns count, unique, top, freq
 - gap diagnostics with the length of the longest continuous run of empty cells
 - outlier detection by IQR, robust MAD and z-score, each with its own threshold
 - outlier detection by spline residuals, which finds anomalies inside a trend that global methods miss
 - red highlighting of flagged cells before deletion, deletion replaces the cell with NaN and never drops a row
+- batch runs keep the first and the last valid point of a column by default, the rule is switchable in the dialogs and with `--no-keep-edges`
 - gap filling by eight methods with a direction and a run limit
 - batch processing of the whole selected group with one scenario
+- large result tables open in modal dialogs with CSV export
 - statistics comparison across stages, snapshots are recomputed automatically
 - export of data, statistics, spline fits and reports with a configurable separator style
 - interface in English and Russian, switchable at runtime or with `--lang`
 - headless pipeline mode without any GUI
+- launcher scripts for Windows, install.bat and run.bat
 
 ## Installation
 
@@ -52,6 +59,19 @@ pip install -e ".[dev]"
 ```
 
 Every package directory needs an empty `__init__.py`, otherwise the imports do not resolve.
+
+### Windows
+
+Two batch files sit in the project root: `install.bat` and `run.bat`. Double-click `install.bat` or start it from cmd. The script prefers uv when uv is on PATH, otherwise it uses the py launcher or python, creates `.venv`, installs the package with dev extras and finishes with an import check of pandas, numpy, scipy, PySide6, matplotlib and chardet. Double-click `run.bat` to open the interface, arguments pass through, so `run.bat --lang ru` starts the Russian interface. If the console script is not registered, the batch falls back to `python main.py`.
+
+The headless pipeline on Windows:
+
+```bat
+.venv\Scripts\data-inspector-cli.exe --demo data
+.venv\Scripts\data-inspector-cli.exe data out --fill mean
+```
+
+With uv the shorter form works as well: `uv run data-inspector-cli data out`.
 
 ## Usage
 
@@ -91,9 +111,11 @@ Global methods look at the distribution of the whole column: IQR with a default 
 
 The spline method fits a smoothing spline to each selected column along a user-chosen axis column, computes residuals and applies a symmetric criterion to their distribution. It catches anomalies inside a growing series that global criteria miss. Smoothing is either a relative coefficient, where s equals the coefficient times the number of points times the variance, or an absolute s as in scipy. Duplicate axis values are averaged, at least eight points are required, gaps are bypassed during the fit without touching the data, and flags near the edges of the series are counted separately because they are less reliable. Each pass rebuilds the spline without the points flagged before, and you decide whether to run again or move on.
 
+Batch cleaning protects the edges. The first and the last valid point of a column are never deleted by a batch run or by the CLI, because a series that starts far from the rest, like the first mass of a sample that gains moisture, is a real reading rather than an error. The protection is a checkbox in both batch dialogs and the `--keep-edges` flag, on by default, and the report counts match what was actually deleted. In the view window the marks stay under manual control: switch on the edit mode and click a point on the plot to add or remove its flag.
+
 ## Interface
 
-Menus: File, Analysis, Processing, Service. The bottom bar holds the stage selector, stage statistics and comparison. Tabs: Tables, Statistics, Gaps, Outliers, Residuals, Comparison, Reports.
+Menus: File, Analysis, Processing, Service. The bottom bar holds the stage selector, stage statistics and comparison. Tabs: Tables, Statistics, Gaps, Outliers, Residuals, Comparison, Reports. The view window has two tabs, Tables and Plot.
 
 | Shortcut | Action |
 |---|---|
@@ -117,7 +139,7 @@ Removing records from the list is cascading: deleting a source record also drops
 
 ## Output style
 
-One choice for the whole export, remembered between runs in `.data_inspector.json` in your home directory.
+One choice for the whole export, remembered between runs in `.data_inspector.json` in your home directory, on Windows that is `%USERPROFILE%`.
 
 | Key | Effect |
 |---|---|
@@ -140,6 +162,17 @@ out/
 
 `file_spline.csv` holds the axis, then for every processed column the experiment, the fit, the residual and a 0/1 flag, plus a final total mask. Default naming is flat, the relative path with directory separators replaced by underscores; mirroring the source tree is available as an option.
 
+## Windows specifics
+
+- Install Python 3.11 or newer from python.org and tick Add python.exe to PATH. The Microsoft Store build also works, but the batch files find it only through the py alias.
+- Excel keeps an opened csv locked. Close the file before saving the same stage again, otherwise the export reports a permission error and the log line starts with ERROR.
+- Windows file names are case-insensitive, so two source files named Data.csv and data.csv in one folder collide under the flat export naming. Use the mirror layout or rename one of them.
+- Paths longer than 260 characters fail on a default Windows install. Enable the Win32LongPath policy or keep the data root near the drive letter.
+- Cyrillic folder names and spaces in paths work everywhere, including the catalog tree and the export names.
+- Antivirus scanning makes the first pass over a large tree slower. The sniffer reads only 64 KB per file, so the cost is one-time per directory.
+- The launcher scripts set PYTHONUTF8 and PYTHONIOENCODING, so the console log prints Cyrillic text instead of question marks on the default cp866 code page.
+- High DPI scaling is handled by Qt. Blurry widget fonts on a 4k panel usually come from the Windows compatibility setting for the app rather than from the code.
+
 ## Related tools
 
 Several established projects cover parts of this workflow, none of them covers the whole path from scanning a directory tree to comparing statistics between cleaning stages.
@@ -155,6 +188,7 @@ Several established projects cover parts of this workflow, none of them covers t
 | [pandasgui](https://github.com/adamerose/pandasgui) | desktop viewer and editor for a DataFrame | single frame, no catalog scan, no stages |
 | [datacleaner](https://github.com/rhiever/datacleaner) | simple GUI cleanup of one csv file | no batch mode, no statistics comparison |
 | [Orange](https://orangedatamining.com/), [KNIME](https://www.knime.com) | visual machine learning pipelines | heavyweight, aimed at modeling rather than quick inspection |
+
 The value of this project is the combination rather than any single feature: the tree scan with automatic data marking, the stage model with lineage, spline residual detection with cell highlighting, and automatic statistics comparison between stages, all reachable from a desktop window or from one command line without a display.
 
 The closest overlap is with YData Profiling and sweetviz, both worth using for reporting. Export into their formats is on the roadmap.
@@ -164,15 +198,21 @@ Projects evolve, so check the upstream documentation before drawing conclusions 
 ## Development
 
 ```bash
-uv run pytest        # 115 tests over the core, no display needed
+uv run pytest        # 126 tests over the core, no display needed
 uv run ruff check .
 ```
 
 The core package never imports PySide6, so all logic is testable and reusable from scripts. Machine names of the internal report columns live in `core/schema.py`, human-readable captions in `i18n.py` and `texts.py`; widgets store machine keys as item data, so switching the language cannot change what the core receives.
 
+Two guided verification tasks live in `docs/tasks/`: `gaps.md` with
+`data/gaps_check.csv` and `outliers.md` with `data/outliers_check.csv`, each with a
+table of expected numbers per step. English versions are `gaps_en.md` and
+`outliers_en.md`. The `.pytest_cache` directory is generated by pytest and
+must stay out of version control.
+
 ## Limitations
 
-- no plots, spline fits are shown as tables
+- stage comparison is table based, the plot shows one stage at a time
 - symmetric tail thresholds only
 - legacy binary xls files are not supported
 - all loaded tables live in memory, export and clear the list in parts for very large volumes

@@ -1,14 +1,29 @@
+# Python
 __pycache__/
 *.py[cod]
 *.egg-info/
 build/
 dist/
+
+# Environments
 .venv/
 venv/
+
+# Tool caches
 .pytest_cache/
 .ruff_cache/
-.data_inspector.json
-data/
+
+# Run output
 out/
-*.csv
-!tests/fixtures/*.csv
+cliout/
+*.log
+
+# Editors and OS
+.idea/
+.vscode/
+.DS_Store
+
+# Local helpers
+tree.txt
+check.sh
+docs/data-inspector.pptxcliout/

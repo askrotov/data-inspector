@@ -22,6 +22,9 @@ Arguments:
     --axis NAME         axis column for the spline, default is the first
                         numeric column of each file
     --passes 1..5       number of spline passes
+    --keep-edges        protect the first and the last valid point of a
+                        column, this is the default
+    --no-keep-edges     delete edge points too
     --fill KEY          fill gaps after outliers, method key such as mean,
                         median, mode, constant, ffill, bfill, linear
     --style KEY         output style: inherit, regional or dot
@@ -141,6 +144,11 @@ def make_demo(root: Path) -> None:
 # ----------------------------------------------------------------------
 def run(data_dir: Path, out_dir: Path, args) -> int:
     style = OutputStyle(mode=args.style) if args.style else OutputStyle.load()
+    keep_edges = args.keep_edges
+    edges_note = ("крайние точки защищены" if ru()
+                  else "edge points protected") if keep_edges else (
+                      "крайние точки тоже удаляются" if ru()
+                      else "edge points are deleted as well")
 
     # 1. catalog inspection, task 1
     section("scan")
@@ -193,6 +201,7 @@ def run(data_dir: Path, out_dir: Path, args) -> int:
 
     # 5. outlier detection before cleaning
     section("outliers")
+    print(f"  правило: {edges_note}" if ru() else f"  rule: {edges_note}")
     fits: dict[str, pd.DataFrame] = {}
     if args.spline:
         per_file = {}
@@ -207,7 +216,8 @@ def run(data_dir: Path, out_dir: Path, args) -> int:
             threshold=args.threshold if args.threshold is not None else 3.0,
         )
         created, report, replaced, warnings, fits = batch_spline(
-            registry, per_file, params, passes=args.passes
+            registry, per_file, params, passes=args.passes,
+            keep_edges=keep_edges,
         )
         for warning in warnings:
             print(f"  СПЛАЙН: {warning}" if ru() else f"  SPLINE: {warning}")
@@ -219,8 +229,17 @@ def run(data_dir: Path, out_dir: Path, args) -> int:
         method = args.method or "IQR"
         threshold = args.threshold if args.threshold is not None else 1.5
         from core.outliers import preview_registry
+        notes: list[str] = []
+        if keep_edges:
+            print("  предпросмотр считается без защиты краёв, "
+                  "он только показывает сырой результат метода" if ru() else
+                  "  preview ignores the edge rule, it shows the raw method")
         show(preview_registry(registry, method, threshold), args.limit)
-        created, report, replaced = batch_outliers(registry, method, threshold)
+        created, report, replaced = batch_outliers(
+            registry, method, threshold, keep_edges=keep_edges, notes=notes
+        )
+        for note in notes:
+            print(f"  КРАЙ: {note}" if ru() else f"  EDGE: {note}")
         show(report, args.limit)
 
     # 6. statistics of the outlier-free stage and comparison
@@ -293,6 +312,13 @@ def main(argv=None) -> int:
     parser.add_argument("--spline", action="store_true")
     parser.add_argument("--axis", default="")
     parser.add_argument("--passes", type=int, default=1)
+    parser.add_argument(
+        "--keep-edges",
+        dest="keep_edges",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help="protect the first and the last valid point of a column",
+    )
     parser.add_argument("--fill", default="")
     parser.add_argument("--style", default="")
     parser.add_argument("--limit", type=int, default=12)

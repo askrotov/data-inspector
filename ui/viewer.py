@@ -7,6 +7,17 @@ method and direction choice, row dropping. All commands work on a
 working copy. "Apply to record" updates the record, "To cleaned data"
 creates a new record.
 
+Passive result tables, the outlier summary and the residual
+statistics, open in modal dialogs from ui/dialogs.py. The panel keeps
+controls and action buttons only, so stale tables cannot linger after
+a clear, a drop or a reset.
+
+Marks can also be edited by hand on the plot. A click on a point
+toggles its entry in the outlier mask, which covers the common case of
+a first measurement sitting far from the rest of the series. Once a
+mark is touched by hand, the mask is treated as mixed and is not
+dropped when detection parameters change.
+
 Combo boxes store machine keys as item data and show localized
 captions, so switching the language cannot change what the core
 receives.
@@ -50,6 +61,7 @@ from core.outliers import (
 from core.spline import SplineParams, detect_table, residual_stats
 from core.transpose import transpose_table
 from models.records import TableRecord
+from ui.dialogs import ResidualsDialog, SummaryDialog
 from ui.plot_widget import PlotWidget
 from ui.table_model import DataFrameModel
 
@@ -77,6 +89,8 @@ class ViewerWindow(QMainWindow):
         self._fit: pd.DataFrame | None = None
         self._fit_axis: str | None = None
         self._filled_mask: pd.DataFrame | None = None
+        self._summary: pd.DataFrame | None = None
+        self._residuals: pd.DataFrame | None = None
         self._model: DataFrameModel | None = None
 
         # --- table toolbar ---
@@ -125,8 +139,12 @@ class ViewerWindow(QMainWindow):
                 "filled": texts.t("plot_filled"),
                 "spline": texts.t("plot_spline"),
                 "position": texts.t("plot_position"),
+                "edit_marks": texts.t("edit_marks"),
+                "edit_tip": texts.t("edit_tip"),
+                "missing": texts.t("plot_missing"),
             },
             self,
+            on_point_toggle=self._on_toggle_point,
         )
 
         self.data_tabs = QTabWidget(self)
@@ -149,6 +167,10 @@ class ViewerWindow(QMainWindow):
         self.delete_button.setEnabled(False)
         self.clear_mark_button = QPushButton(texts.t("clear_mark"), self)
         self.clear_mark_button.setEnabled(False)
+        self.show_summary_button = QPushButton(
+            texts.t("btn_show_summary"), self
+        )
+        self.show_summary_button.setEnabled(False)
         outliers_form = QFormLayout()
         outliers_form.addRow(texts.t("method"), self.method)
         outliers_form.addRow(texts.t("threshold"), self.threshold)
@@ -160,6 +182,7 @@ class ViewerWindow(QMainWindow):
         outliers_layout.addLayout(outliers_form)
         outliers_layout.addLayout(mark_row)
         outliers_layout.addWidget(self.delete_button)
+        outliers_layout.addWidget(self.show_summary_button)
 
         # --- spline block ---
         self.x_axis = QComboBox(self)
@@ -189,6 +212,10 @@ class ViewerWindow(QMainWindow):
         self.repeat_spline_button.setEnabled(False)
         self.export_fit_button = QPushButton(texts.t("export_fit"), self)
         self.export_fit_button.setEnabled(False)
+        self.show_residuals_button = QPushButton(
+            texts.t("btn_show_residuals"), self
+        )
+        self.show_residuals_button.setEnabled(False)
 
         spline_form = QFormLayout()
         spline_form.addRow(texts.t("axis_column"), self.x_axis)
@@ -204,17 +231,7 @@ class ViewerWindow(QMainWindow):
         spline_layout.addWidget(self.run_spline_button)
         spline_layout.addWidget(self.repeat_spline_button)
         spline_layout.addWidget(self.export_fit_button)
-
-        self.preview_view = QTableView(self)
-        self.preview_view.setMaximumHeight(140)
-        self.preview_view.horizontalHeader().setSectionResizeMode(
-            QHeaderView.ResizeMode.Stretch
-        )
-        self.residuals_view = QTableView(self)
-        self.residuals_view.setMaximumHeight(170)
-        self.residuals_view.horizontalHeader().setSectionResizeMode(
-            QHeaderView.ResizeMode.Stretch
-        )
+        spline_layout.addWidget(self.show_residuals_button)
 
         # --- gaps block ---
         self.fill_method = QComboBox(self)
@@ -253,10 +270,6 @@ class ViewerWindow(QMainWindow):
         clean_side = QVBoxLayout()
         clean_side.addWidget(outliers_box)
         clean_side.addWidget(spline_box)
-        clean_side.addWidget(QLabel(texts.t("outlier_summary"), self))
-        clean_side.addWidget(self.preview_view)
-        clean_side.addWidget(QLabel(texts.t("residual_stats"), self))
-        clean_side.addWidget(self.residuals_view)
         clean_side.addWidget(fill_box)
         clean_side.addWidget(self.clean_status)
         clean_side.addStretch(1)
@@ -284,6 +297,8 @@ class ViewerWindow(QMainWindow):
         self.mark_button.clicked.connect(self._on_mark)
         self.clear_mark_button.clicked.connect(self._on_clear_mark)
         self.delete_button.clicked.connect(self._on_delete)
+        self.show_summary_button.clicked.connect(self._on_show_summary)
+        self.show_residuals_button.clicked.connect(self._on_show_residuals)
         self.spline_mode.currentIndexChanged.connect(self._on_mode_changed)
         self.rel_slider.valueChanged.connect(self._on_slider)
         self.run_spline_button.clicked.connect(self._on_run_spline)
@@ -368,6 +383,7 @@ class ViewerWindow(QMainWindow):
             df, self._outlier_mask, self._fit, self._fit_axis,
             self._filled_mask,
         )
+
     def _mark_dirty(self) -> None:
         self.apply_button.setEnabled(True)
 
@@ -376,30 +392,38 @@ class ViewerWindow(QMainWindow):
         self._mask_source = ""
         self._fit = None
         self._fit_axis = None
+        self._summary = None
+        self._residuals = None
         self.export_fit_button.setEnabled(False)
         self.delete_button.setEnabled(False)
         self.clear_mark_button.setEnabled(False)
         self.repeat_spline_button.setEnabled(False)
+        self.show_summary_button.setEnabled(False)
+        self.show_residuals_button.setEnabled(False)
 
     def _on_params_changed(self, *_) -> None:
         if self.sender() is self.method:
             self.threshold.setValue(DEFAULT_THRESHOLDS[self.method.currentText()])
         if self._outlier_mask is not None and self._mask_source == "classic":
             self._drop_mask()
-            if self._model is not None:
-                self._model.set_highlight(None)
+            self._rebuild()
             self.clean_status.setText(texts.t("params_changed"))
+
+    def _refresh_after_edit(self) -> None:
+        """Recount derived state after a manual change of the mask."""
+        self._summary = preview_from_mask(self._current_df, self._outlier_mask)
+        self.show_summary_button.setEnabled(not self._summary.empty)
+        count = int(self._outlier_mask.to_numpy().sum())
+        self.delete_button.setEnabled(count > 0)
+        self.clear_mark_button.setEnabled(count > 0)
 
     # ------------------------------------------------------------------
     def _show_mask(self, mask: pd.DataFrame, source: str, note: str) -> None:
         self._outlier_mask = mask
         self._mask_source = source
-        summary = preview_from_mask(self._current_df, mask)
-        self.preview_view.setModel(DataFrameModel(summary, self))
+        self._refresh_after_edit()
         self._rebuild()
         count = int(mask.to_numpy().sum())
-        self.delete_button.setEnabled(count > 0)
-        self.clear_mark_button.setEnabled(count > 0)
         self.clean_status.setText(texts.t("marked_note", count, note))
 
     def _on_mark(self) -> None:
@@ -429,10 +453,12 @@ class ViewerWindow(QMainWindow):
             return
         self._fit = fit
         self._fit_axis = self._spline_params().x_column
-        if residual_stats(fit).empty:
+        residuals = residual_stats(fit)
+        if residuals.empty:
             self.clean_status.setText(texts.t("spline_no_axis"))
             return
-        self.residuals_view.setModel(DataFrameModel(residual_stats(fit), self))
+        self._residuals = residuals
+        self.show_residuals_button.setEnabled(True)
         self.export_fit_button.setEnabled(True)
         self.repeat_spline_button.setEnabled(not repeat)
         note = (texts.t("repeat_note", report["s"].iloc[0]) if repeat
@@ -471,8 +497,7 @@ class ViewerWindow(QMainWindow):
 
     def _on_clear_mark(self) -> None:
         self._drop_mask()
-        if self._model is not None:
-            self._model.set_highlight(None)
+        self._rebuild()
         self.clean_status.setText(texts.t("marks_cleared"))
 
     def _on_delete(self) -> None:
@@ -485,6 +510,43 @@ class ViewerWindow(QMainWindow):
         self._filled_mask = None
         self.clean_status.setText(texts.t("deleted_outliers", count))
         self._mark_dirty()
+        self._rebuild()
+
+    def _on_show_summary(self) -> None:
+        if self._summary is None or self._summary.empty:
+            return
+        SummaryDialog(self._summary, self).exec()
+
+    def _on_show_residuals(self) -> None:
+        if self._residuals is None or self._residuals.empty:
+            return
+        ResidualsDialog(self._residuals, self).exec()
+
+    # ------------------------------------------------------------------
+    def _on_toggle_point(self, column, row_label) -> None:
+        """Add or remove a single mark, driven by a click on the plot."""
+        if column not in self._current_df.columns:
+            return
+        if self._outlier_mask is None:
+            self._outlier_mask = pd.DataFrame(
+                False, index=self._current_df.index,
+                columns=self._current_df.columns,
+            )
+            self._mask_source = "manual"
+        try:
+            was_marked = bool(self._outlier_mask.at[row_label, column])
+        except KeyError:
+            return
+        self._outlier_mask.at[row_label, column] = not was_marked
+        if self._mask_source in ("classic", "spline"):
+            self._mask_source = "mixed"
+        self._refresh_after_edit()
+        state = (texts.t("point_unmarked") if was_marked
+                 else texts.t("point_marked"))
+        total = int(self._outlier_mask.to_numpy().sum())
+        self.clean_status.setText(
+            texts.t("toggle_note", column, row_label, state, total)
+        )
         self._rebuild()
 
     # ------------------------------------------------------------------
@@ -531,9 +593,6 @@ class ViewerWindow(QMainWindow):
         self.apply_button.setEnabled(False)
         self._drop_mask()
         self._filled_mask = None
-        self._fit = None
-        self.export_fit_button.setEnabled(False)
-        self.residuals_view.setModel(None)
         self._refresh_columns()
         self.clean_status.setText(texts.t("copy_reset"))
         self._rebuild()

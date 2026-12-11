@@ -8,14 +8,16 @@ at runtime from the Service menu, every panel retranslates itself.
 
 Tabs: tables, statistics, gaps, outliers, residuals, comparison,
 reports. Outlier diagnostics only compute and display, data is not
-changed.
+changed. Batch outlier runs carry the edge protection choice from the
+dialog down to core/batch.py, where the first and the last valid point
+of a column are kept.
 """
 from __future__ import annotations
 
 from pathlib import Path
 
 import pandas as pd
-from PySide6.QtCore import Qt, QThreadPool
+from PySide6.QtCore import QSize, Qt, QThreadPool
 from PySide6.QtGui import QAction, QActionGroup, QKeySequence
 from PySide6.QtWidgets import (
     QComboBox,
@@ -52,6 +54,7 @@ from ui.batch_dialog import (
     BatchSplineDialog,
     OutliersDiagnoseDialog,
 )
+from ui.icons import icon
 from ui.load_dialog import LoadDialog
 from ui.registry_panel import RegistryPanel
 from ui.style_dialog import StyleDialog
@@ -111,13 +114,16 @@ def outliers_job(group, method, threshold, cancel_event, signals):
     return preview_registry(group, method, threshold, cancel_event, signals)
 
 
-def batch_outliers_job(registry, method, threshold, cancel_event, signals):
-    return batch_outliers(registry, method, threshold, cancel_event, signals)
+def batch_outliers_job(registry, method, threshold, keep_edges, notes,
+                       cancel_event, signals):
+    return batch_outliers(registry, method, threshold, cancel_event, signals,
+                          keep_edges=keep_edges, notes=notes)
 
 
-def batch_spline_job(registry, per_file, params, passes, cancel_event, signals):
+def batch_spline_job(registry, per_file, params, passes, keep_edges,
+                     cancel_event, signals):
     return batch_spline(registry, per_file, params, passes,
-                        cancel_event, signals)
+                        cancel_event, signals, keep_edges=keep_edges)
 
 
 def batch_missing_job(registry, params, cancel_event, signals):
@@ -164,6 +170,22 @@ ACTION_TITLES = {
     "cancel": ("Cancel task", "Отменить задачу"),
 }
 
+RAIL_ICONS = {
+    "open": "folder", "load": "load", "remove": "trash",
+    "save_stage": "disk", "save_all": "disks",
+    "stats": "bars", "missing": "grid", "outliers": "scatter",
+    "compare": "compare", "view": "search",
+    "outliers_global": "circle", "outliers_spline": "curve",
+    "gaps_batch": "rows", "style": "sliders", "cancel": "cross",
+}
+
+RAIL_GROUPS = [
+    ("open", "load", "remove"),
+    ("stats", "missing", "outliers", "compare"),
+    ("view", "outliers_global", "outliers_spline", "gaps_batch"),
+    ("save_stage", "save_all"),
+]
+
 BAR_TITLES = {
     "toolbar": ("Diagnostics", "Диагностика"),
     "stage": (" Stage ", " Стадия "),
@@ -188,12 +210,14 @@ class MainWindow(QMainWindow):
         self.missing_report = pd.DataFrame()
         self.residual_report = pd.DataFrame()
         self.spline_fits: dict[str, pd.DataFrame] = {}
+        self.edge_notes: list[str] = []
         self.export_fits = True
         self.style = OutputStyle.load()
 
         self._build_widgets()
         self._build_menu()
         self._build_bar()
+        self._build_rail()
         self.retranslate()
 
     # ------------------------------------------------------------------
@@ -304,6 +328,9 @@ class MainWindow(QMainWindow):
             group.addAction(action)
             self.menus["language"].addAction(action)
             self.lang_actions[code] = action
+        for name, key in RAIL_ICONS.items():
+            self.actions[name].setIcon(icon(key))
+
 
     def _build_bar(self) -> None:
         self.bar = QToolBar("Diagnostics", self)
@@ -334,6 +361,27 @@ class MainWindow(QMainWindow):
         self.compare_action.triggered.connect(self._start_compare)
         self.bar.addAction(self.compare_action)
 
+    def _build_rail(self) -> None:
+        self.rail = QToolBar("Tools", self)
+        self.rail.setMovable(False)
+        self.rail.setFloatable(False)
+        self.rail.setOrientation(Qt.Orientation.Vertical)
+        self.rail.setIconSize(QSize(24, 24))
+        self.rail.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonIconOnly)
+        self.addToolBar(Qt.ToolBarArea.LeftToolBarArea, self.rail)
+        for group in RAIL_GROUPS:
+            for name in group:
+                self.rail.addAction(self.actions[name])
+            self.rail.addSeparator()
+        self.lang_toggle = QAction("", self)
+        self.lang_toggle.setIcon(icon("globe"))
+        self.lang_toggle.triggered.connect(
+            lambda: self._switch_lang("ru" if i18n.is_russian() else "en")
+        )
+        self.rail.addAction(self.lang_toggle)
+        self.rail.addAction(self.actions["style"])
+        self.rail.addAction(self.actions["cancel"])
+
     # ------------------------------------------------------------------
     def retranslate(self) -> None:
         self.setWindowTitle(_tr("Data Inspector - stage pipeline",
@@ -348,6 +396,9 @@ class MainWindow(QMainWindow):
         for index, key in enumerate(TAB_KEYS):
             self.tabs.setTabText(index, texts.t(key))
         self.dock.setWindowTitle(_tr("Log", "Журнал"))
+
+        self.rail.setWindowTitle(_tr("Tools", "Инструменты"))
+        self.lang_toggle.setText(_tr("Switch language", "Переключить язык"))
 
         self.registry.name = _tr("Tables", "Таблицы")
         self.tree.retranslate()
@@ -627,7 +678,9 @@ class MainWindow(QMainWindow):
         if dialog.exec() != QDialog.DialogCode.Accepted:
             return
         method, threshold = dialog.values()
+        self.edge_notes = []
         self._run(batch_outliers_job, self.registry, method, threshold,
+                  dialog.keep_edges(), self.edge_notes,
                   on_result=self._on_batch_outliers_done)
 
     def _on_batch_outliers_done(self, result) -> None:
@@ -644,6 +697,8 @@ class MainWindow(QMainWindow):
                 f"Выбросы глобально: создано Fo {len(created)}, удалено ячеек "
                 f"{total}, заменено прежних {len(replaced)}")
         )
+        for note in self.edge_notes:
+            self._log(_tr("EDGE: " + note, "КРАЙ: " + note))
         if replaced:
             QMessageBox.warning(
                 self, _tr("Results replaced", "Замена результатов"),
@@ -673,7 +728,7 @@ class MainWindow(QMainWindow):
         per_file, params = dialog.values()
         self.export_fits = dialog.want_fits()
         self._run(batch_spline_job, self.registry, per_file, params,
-                  dialog.passes_count(),
+                  dialog.passes_count(), dialog.keep_edges(),
                   on_result=self._on_batch_spline_done)
 
     def _on_batch_spline_done(self, result) -> None:

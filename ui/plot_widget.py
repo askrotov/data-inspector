@@ -1,12 +1,23 @@
-"""Matplotlib plot widget for the current DataFrame."""
+﻿"""Matplotlib plot widget for the current DataFrame.
+
+Draws one numeric column, optionally over a chosen X column and over
+the spline fit from the last detection run. Marks outliers and filled
+cells with distinct glyphs. When a toggle callback is supplied, an
+extra checkbox enables click editing of the outlier mask: a click on a
+point adds or removes the mark of that cell. The widget does not
+compute outliers or fill gaps itself, it only reports which cell the
+user clicked.
+"""
 
 from __future__ import annotations
 
+import warnings
 import numpy as np
 import pandas as pd
 from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg
 from matplotlib.figure import Figure
 from PySide6.QtWidgets import (
+    QCheckBox,
     QComboBox,
     QFileDialog,
     QHBoxLayout,
@@ -18,6 +29,8 @@ from PySide6.QtWidgets import (
 
 from core import schema as S
 
+PICK_RADIUS = 6
+
 
 class PlotWidget(QWidget):
     """Plot one numeric column, optionally over a chosen X column and spline."""
@@ -27,7 +40,7 @@ class PlotWidget(QWidget):
         labels: dict[str, str],
         parent: QWidget | None = None,
         max_points: int = 20_000,
-        #        "filled": texts.t("plot_filled"),
+        on_point_toggle=None,
     ):
         super().__init__(parent)
         self._labels = labels
@@ -37,6 +50,8 @@ class PlotWidget(QWidget):
         self._fit_axis: str | None = None
         self._max_points = max_points
         self._filled_mask: pd.DataFrame | None = None
+        self._on_point_toggle = on_point_toggle
+        self._pick_column = None
 
         self.y_label = QLabel(labels["y_column"], self)
         self.y_combo = QComboBox(self)
@@ -46,6 +61,10 @@ class PlotWidget(QWidget):
         self.x_combo = QComboBox(self)
         self.x_combo.currentIndexChanged.connect(self._draw)
 
+        self.edit_check = QCheckBox(labels.get("edit_marks", ""), self)
+        self.edit_check.setToolTip(labels.get("edit_tip", ""))
+        self.edit_check.setEnabled(on_point_toggle is not None)
+
         self.save_button = QPushButton(labels["save_plot"], self)
         self.save_button.clicked.connect(self._save_png)
 
@@ -54,10 +73,12 @@ class PlotWidget(QWidget):
         controls.addWidget(self.y_combo, 1)
         controls.addWidget(self.x_label)
         controls.addWidget(self.x_combo, 1)
+        controls.addWidget(self.edit_check)
         controls.addWidget(self.save_button)
 
         self.figure = Figure()
         self.canvas = FigureCanvasQTAgg(self.figure)
+        self.canvas.mpl_connect("pick_event", self._on_pick)
 
         layout = QVBoxLayout(self)
         layout.addLayout(controls)
@@ -111,7 +132,6 @@ class PlotWidget(QWidget):
 
         self._draw()
 
-
     def _values(self, position: int) -> np.ndarray:
         return pd.to_numeric(
             self._df.iloc[:, position], errors="coerce"
@@ -120,6 +140,7 @@ class PlotWidget(QWidget):
     def _draw(self, *_args) -> None:
         self.figure.clear()
         axis = self.figure.add_subplot(111)
+        self._pick_column = None
 
         if self._df is None or self.y_combo.count() == 0:
             axis.text(
@@ -142,17 +163,42 @@ class PlotWidget(QWidget):
         visible_flagged = visible[flagged[visible]]
         visible_regular = visible[~flagged[visible]]
 
-        axis.plot(
+        self._pick_column = self._df.columns[y_index]
+
+        values_line = axis.plot(
             x[visible_regular], y[visible_regular],
             linestyle="none", marker=".", markersize=4,
             label=self._labels["values"],
-        )
+            picker=PICK_RADIUS,
+        )[0]
+        self._attach_labels(values_line, visible_regular)
+
         if len(visible_flagged):
-            axis.scatter(
+            outlier_points = axis.scatter(
                 x[visible_flagged], y[visible_flagged],
                 color="red", marker="x", zorder=3,
                 label=self._labels["outliers"],
+                picker=PICK_RADIUS,
             )
+            self._attach_labels(outlier_points, visible_flagged)
+
+        missing = ~np.isfinite(y) & np.isfinite(x)
+        if x_index is None:
+            missing = ~np.isfinite(y)
+        missing_positions = np.flatnonzero(missing)
+        if len(missing_positions):
+            base = np.nanmin(y) if np.isfinite(y).any() else 0.0
+            xm = x[missing_positions] if x_index is not None \
+                else missing_positions.astype(float)
+            axis.scatter(
+                xm, np.full(len(xm), base),
+                marker="|", s=180, linewidths=2, color="tab:orange",
+                label=self._labels.get("missing", "Missing"),
+                clip_on=False, zorder=5,
+            )
+            if not np.isfinite(y).any():
+                axis.set_ylim(base - 1, base + 1)
+
         filled = self._filled(y_index)
         visible_filled = np.flatnonzero(finite & filled)
         if len(visible_filled):
@@ -173,8 +219,32 @@ class PlotWidget(QWidget):
         )
         axis.set_ylabel(str(self._df.columns[y_index]))
         axis.grid(True, alpha=0.25)
-        self.figure.tight_layout()
+        # self.figure.tight_layout()
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", UserWarning)
+            self.figure.tight_layout(pad=0.6, rect=(0.0, 0.0, 1.0, 0.97))
         self.canvas.draw_idle()
+
+    def _attach_labels(self, artist, positions: np.ndarray) -> None:
+        """Remember which row each drawn point stands for."""
+        try:
+            artist._pick_labels = [self._df.index[i] for i in positions]
+        except (IndexError, KeyError):
+            artist._pick_labels = []
+
+    def _on_pick(self, event) -> None:
+        if self._on_point_toggle is None or not self.edit_check.isChecked():
+            return
+        if self._df is None or self._pick_column is None:
+            return
+        indices = getattr(event, "ind", None)
+        labels = getattr(event.artist, "_pick_labels", None)
+        if indices is None or not labels:
+            return
+        slot = int(indices[0])
+        if slot >= len(labels):
+            return
+        self._on_point_toggle(self._pick_column, labels[slot])
 
     def _filled(self, y_index: int) -> np.ndarray:
         length = len(self._df)

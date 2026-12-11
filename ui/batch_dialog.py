@@ -5,6 +5,12 @@ the spline the axis column and the column set are per file, smoothing
 and criterion are shared. The axis is a column of the file, row numbers
 are not offered. Column selection opens a checkbox list.
 
+Both batch dialogs offer edge protection, a checkbox on by default. The
+first and the last valid point of a column is a real reading, the first
+mass of a sample that gains moisture is the usual case, and a global
+criterion flags it every time. The rule itself lives in core/batch.py,
+the dialog only carries the choice.
+
 Every combo stores machine keys as item data and shows localized
 captions, so a language change cannot alter what the core receives.
 """
@@ -40,9 +46,22 @@ from core.spline import SplineParams
 CRITERIA = i18n.CRITERIA_KEYS
 SMOOTHING_KEYS = ["relative", "absolute"]
 
+EDGES_LABEL = ("Keep edge points", "Не удалять крайние точки")
+EDGES_TIP = (
+    "The first and the last valid point of a column are never deleted",
+    "Первая и последняя заполненная точка колонки не удаляются",
+)
+
 
 def _tr(en: str, ru: str) -> str:
     return ru if i18n.is_russian() else en
+
+
+def _edges_checkbox(parent: QWidget) -> QCheckBox:
+    check = QCheckBox(_tr(*EDGES_LABEL), parent)
+    check.setToolTip(_tr(*EDGES_TIP))
+    check.setChecked(True)
+    return check
 
 
 class OutliersDiagnoseDialog(QDialog):
@@ -110,10 +129,12 @@ class BatchOutliersDialog(QDialog):
         self.method.currentTextChanged.connect(
             lambda m: self.threshold.setValue(DEFAULT_THRESHOLDS[m])
         )
+        self.edges_check = _edges_checkbox(self)
 
         form = QFormLayout()
         form.addRow(_tr("Method", "Метод"), self.method)
         form.addRow(_tr("Threshold", "Порог"), self.threshold)
+        form.addRow("", self.edges_check)
 
         self.note = QLabel(
             _tr(
@@ -148,6 +169,9 @@ class BatchOutliersDialog(QDialog):
 
     def values(self) -> tuple[str, float]:
         return self.method.currentText(), self.threshold.value()
+
+    def keep_edges(self) -> bool:
+        return self.edges_check.isChecked()
 
 
 class BatchMissingDialog(QDialog):
@@ -379,6 +403,7 @@ class BatchSplineDialog(QDialog):
             _tr("Export fit to csv", "Выгрузить аппроксимацию в csv"), self
         )
         self.export_fits.setChecked(True)
+        self.edges_check = _edges_checkbox(self)
         self.spline_mode.currentIndexChanged.connect(self._update_mode)
 
         form = QFormLayout()
@@ -390,6 +415,7 @@ class BatchSplineDialog(QDialog):
         form.addRow(_tr("Threshold", "Порог"), self.threshold)
         form.addRow(_tr("Passes", "Число прогонов"), self.passes)
         form.addRow(_tr("Csv files", "Файлы csv"), self.export_fits)
+        form.addRow("", self.edges_check)
 
         self.table = QTableWidget(len(records), 3, self)
         self.table.setHorizontalHeaderLabels([
@@ -510,3 +536,6 @@ class BatchSplineDialog(QDialog):
 
     def want_fits(self) -> bool:
         return self.export_fits.isChecked()
+
+    def keep_edges(self) -> bool:
+        return self.edges_check.isChecked()

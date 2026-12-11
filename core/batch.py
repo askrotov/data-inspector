@@ -7,11 +7,19 @@ report per column. Gaps: F -> Fm or Fo -> Fom with an MF report.
 Reprocessing the same file into the same stage replaces the previous
 result, replaced records are returned so the caller can warn.
 
+Edge protection. The first and the last valid point of a column are
+never deleted by a batch run. A series that starts far from the rest,
+such as the first mass of a sample that gains moisture, is a real
+measurement, not an error, and a global criterion always flags it. The
+rule is a batch policy, so it lives here and not in core/outliers.py.
+The interactive viewer leaves the marks under the user's control.
+
 All report column names come from core.schema, all method values are
 machine keys.
 """
 from __future__ import annotations
 
+import numpy as np
 import pandas as pd
 
 from core import schema as S
@@ -22,6 +30,7 @@ from models.records import Registry, TableRecord
 
 DROP_PREFIX = "drop"
 UNFILLED_MARK = "unfilled"
+EDGE_NOTE = "edge points kept"
 
 
 def _child_record(parent: TableRecord, df: pd.DataFrame,
@@ -39,10 +48,57 @@ def _child_record(parent: TableRecord, df: pd.DataFrame,
     return child
 
 
+def keep_edge_points(df, mask):
+    """Unmark the first and the last valid point of every column.
+
+    Returns the cleaned mask and a mapping of the column name to the
+    number of marks removed. Only positions that hold a value are
+    treated as edges, so a column starting with gaps is protected at its
+    first real reading. A single point column gives one edge, not two.
+    """
+    cleaned = mask.copy()
+    protected: dict[str, int] = {}
+    for column in cleaned.columns:
+        if column not in df.columns:
+            continue
+        valid = np.flatnonzero(df[column].notna().to_numpy())
+        if valid.size == 0:
+            continue
+        position = cleaned.columns.get_loc(column)
+        removed = 0
+        for row in {int(valid[0]), int(valid[-1])}:
+            if bool(cleaned.iat[row, position]):
+                cleaned.iat[row, position] = False
+                removed += 1
+        if removed:
+            protected[str(column)] = removed
+    return cleaned, protected
+
+
+def _reduce_report(report: pd.DataFrame, protected: dict[str, int]):
+    """Align the reported outlier counts with the protected edges."""
+    if report.empty or not protected or S.COLUMN not in report.columns:
+        return report
+    adjusted = report.copy()
+    for column, count in protected.items():
+        rows = adjusted[S.COLUMN].astype(str) == column
+        if not rows.any():
+            continue
+        adjusted.loc[rows, S.OUTLIERS] = (
+            adjusted.loc[rows, S.OUTLIERS].astype(int) - count
+        ).clip(lower=0)
+    return adjusted
+
+
 def batch_outliers(registry: Registry, method: str, threshold: float,
-                   cancel_event=None, signals=None
+                   cancel_event=None, signals=None, keep_edges: bool = True,
+                   notes: list[str] | None = None
                    ) -> tuple[list[TableRecord], pd.DataFrame, list[TableRecord]]:
-    """F -> Fo for the whole group. Returns new records, report, replaced."""
+    """F -> Fo for the whole group. Returns new records, report, replaced.
+
+    keep_edges protects the first and the last valid point of a column.
+    notes, when given, collects one line per file about saved points.
+    """
     sources = registry.by_stage("F")
     created: list[TableRecord] = []
     replaced: list[TableRecord] = []
@@ -54,6 +110,9 @@ def batch_outliers(registry: Registry, method: str, threshold: float,
         if parent.df is None or parent.df.empty:
             continue
         mask = outliers_mask(parent.df, method, threshold)
+        protected: dict[str, int] = {}
+        if keep_edges:
+            mask, protected = keep_edge_points(parent.df, mask)
         cleaned_df, _ = delete_outliers(parent.df, mask)
         for column in numeric_columns(parent.df):
             count = int(mask[column].sum())
@@ -65,6 +124,10 @@ def batch_outliers(registry: Registry, method: str, threshold: float,
                 S.METHOD: method,
                 S.THRESHOLD: threshold,
             })
+        if notes is not None and protected:
+            notes.append(
+                f"{parent.full_name}: {sum(protected.values())} {EDGE_NOTE}"
+            )
         child = _child_record(parent, cleaned_df, "Fo")
         old = registry.replace_or_add(child)
         created.append(child)
@@ -79,7 +142,7 @@ def batch_outliers(registry: Registry, method: str, threshold: float,
 
 def batch_spline(registry: Registry, per_file: dict,
                  params: SplineParams, passes: int = 1,
-                 cancel_event=None, signals=None
+                 cancel_event=None, signals=None, keep_edges: bool = True
                  ) -> tuple[list[TableRecord], pd.DataFrame, list[TableRecord],
                             list[str], dict[str, pd.DataFrame]]:
     """F -> Fo by spline residuals.
@@ -88,7 +151,9 @@ def batch_spline(registry: Registry, per_file: dict,
     params carries the shared smoothing and criterion settings, the axis
     column comes from per_file. passes runs the detection repeatedly,
     each next pass builds the spline without the previously flagged points.
-    The fifth result maps the full file name to the fit table.
+    keep_edges protects the first and the last valid point of a column and
+    lowers the reported counts by the number of saved points. The fifth
+    result maps the full file name to the fit table.
     """
     sources = registry.by_stage("F")
     created: list[TableRecord] = []
@@ -130,10 +195,18 @@ def batch_spline(registry: Registry, per_file: dict,
             )
             if report[S.OUTLIERS].sum() == 0:
                 break
+        protected: dict[str, int] = {}
+        if keep_edges and mask is not None:
+            mask, protected = keep_edge_points(parent.df, mask)
+            report = _reduce_report(report, protected)
         cleaned_df, _ = delete_outliers(parent.df, mask)
         for row in report.to_dict("records"):
             row[S.SOURCE] = parent.full_name
             report_rows.append(row)
+        if protected:
+            warnings.append(
+                f"{parent.full_name}: {sum(protected.values())} {EDGE_NOTE}"
+            )
         fits[parent.full_name] = fit
         child = _child_record(parent, cleaned_df, "Fo")
         old = registry.replace_or_add(child)

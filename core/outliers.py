@@ -38,7 +38,7 @@ def column_mask(series: pd.Series, method: str, threshold: float) -> np.ndarray:
         mad = sp_stats.median_abs_deviation(valid.to_numpy())
         if mad == 0:
             return mask
-        robust_z = 0.6745 * (values - median) / mad
+        robust_z = (values - median) / mad
         return (robust_z.abs() > threshold).fillna(False).to_numpy()
     elif method == "Z-Score":
         mean = valid.mean()

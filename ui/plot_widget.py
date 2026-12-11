@@ -12,6 +12,7 @@ user clicked.
 from __future__ import annotations
 
 import warnings
+
 import numpy as np
 import pandas as pd
 from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg

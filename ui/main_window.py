@@ -611,7 +611,7 @@ class MainWindow(QMainWindow):
 
     def _show_outlier_tab(self, report: pd.DataFrame, source: str) -> None:
         view = report.copy()
-        if not view.empty:
+        if not view.empty and S.METHOD not in view.columns:
             view.insert(0, S.METHOD, source)
         self.outliers_panel.set_result(view)
 

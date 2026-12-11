@@ -50,8 +50,15 @@ class SplineParams:
 def _axis_values(df: pd.DataFrame, x_column: str) -> np.ndarray:
     if not x_column or x_column not in df.columns:
         return np.arange(len(df), dtype=float)
-    values = pd.to_numeric(df[x_column], errors="coerce")
-    return values.to_numpy(dtype=float)
+    values = pd.to_numeric(df[x_column], errors="coerce").to_numpy(dtype=float)
+    if np.isfinite(values).sum() >= MIN_POINTS:
+        return values
+    as_date = pd.to_datetime(df[x_column], errors="coerce")
+    if as_date.notna().sum() < MIN_POINTS:
+        return values
+    seconds = as_date.astype("int64").to_numpy(dtype=float) / 1e9
+    seconds[as_date.isna().to_numpy()] = np.nan
+    return seconds
 
 
 def spline_residuals(series: pd.Series, x: np.ndarray,

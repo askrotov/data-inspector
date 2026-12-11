@@ -20,7 +20,7 @@ uv run pytest -q        # 126 passed
 
 ### Setup on Windows
 
-Install Python 3.11 or newer from python.org, ticking Add python.exe to PATH, then double-click `install.bat` in the project root. The script prefers uv when uv is installed and otherwise builds `.venv` with the py launcher and pip, ending with an import check of the six dependencies. Start the program by double-clicking `run.bat`, or from cmd with arguments:
+Double-click install.bat in the project root, even on a machine without Python. The script takes uv when it is installed, otherwise a system Python through venv and pip, and on a clean machine it downloads uv with the official PowerShell installer and lets uv fetch a standalone CPython 3.12, no administrator rights needed. The only requirement is an internet connection, offline machines fall back to a manual Python 3.11 or newer from python.org with Add python.exe to PATH ticked. The script ends with an import check of the six dependencies. Start the program by double-clicking run.bat, or from cmd with arguments:
 
 ```bat
 run.bat

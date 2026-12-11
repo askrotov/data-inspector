@@ -62,16 +62,7 @@ Every package directory needs an empty `__init__.py`, otherwise the imports do n
 
 ### Windows
 
-Two batch files sit in the project root: `install.bat` and `run.bat`. Double-click `install.bat` or start it from cmd. The script prefers uv when uv is on PATH, otherwise it uses the py launcher or python, creates `.venv`, installs the package with dev extras and finishes with an import check of pandas, numpy, scipy, PySide6, matplotlib and chardet. Double-click `run.bat` to open the interface, arguments pass through, so `run.bat --lang ru` starts the Russian interface. If the console script is not registered, the batch falls back to `python main.py`.
-
-The headless pipeline on Windows:
-
-```bat
-.venv\Scripts\data-inspector-cli.exe --demo data
-.venv\Scripts\data-inspector-cli.exe data out --fill mean
-```
-
-With uv the shorter form works as well: `uv run data-inspector-cli data out`.
+Two batch files sit in the project root: install.bat and run.bat. Double-click install.bat on any machine, even one without Python at all. The script works in four tiers: it uses uv when uv is on PATH, then a uv installed by an earlier run under the user profile, then a system Python through venv and pip, and on a clean machine it downloads uv itself with the official PowerShell installer and lets uv fetch a standalone CPython 3.12, all without administrator rights. The install needs an internet connection, for a fully offline machine keep the manual route through python.org. The script finishes with an import check of pandas, numpy, scipy, PySide6, matplotlib and chardet. Double-click run.bat to open the interface, arguments pass through, so run.bat --lang ru starts the Russian interface. If the console script is not registered, the batch falls back to python main.py.
 
 ## Usage
 
@@ -164,7 +155,7 @@ out/
 
 ## Windows specifics
 
-- Install Python 3.11 or newer from python.org and tick Add python.exe to PATH. The Microsoft Store build also works, but the batch files find it only through the py alias.
+- Nothing to install by hand: install.bat bootstraps uv and a standalone Python on a clean machine. The python.org route with Add python.exe to PATH stays as the offline fallback, and the Microsoft Store build works too, the batch files find it through the py alias.
 - Excel keeps an opened csv locked. Close the file before saving the same stage again, otherwise the export reports a permission error and the log line starts with ERROR.
 - Windows file names are case-insensitive, so two source files named Data.csv and data.csv in one folder collide under the flat export naming. Use the mirror layout or rename one of them.
 - Paths longer than 260 characters fail on a default Windows install. Enable the Win32LongPath policy or keep the data root near the drive letter.

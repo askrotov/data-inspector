@@ -6,3 +6,4 @@ chardet>=3.0.0
 openpyxl>=3.1
 python-calamine>=0.2
 pyarrow>=14
+matplotlib>=3.8

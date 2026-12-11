@@ -13,6 +13,7 @@ def check_dependencies():
         ("numpy", "numpy"),
         ("scipy", "scipy"),
         ("chardet", "chardet"),
+        ("matplotlib", "matplotlib"),
     ]
     missing = []
     for module, package in required:

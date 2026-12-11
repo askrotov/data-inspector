@@ -32,6 +32,7 @@ from PySide6.QtWidgets import (
     QSlider,
     QSpinBox,
     QTableView,
+    QTabWidget,
     QVBoxLayout,
     QWidget,
 )
@@ -49,6 +50,7 @@ from core.outliers import (
 from core.spline import SplineParams, detect_table, residual_stats
 from core.transpose import transpose_table
 from models.records import TableRecord
+from ui.plot_widget import PlotWidget
 from ui.table_model import DataFrameModel
 
 SLICE_DEFAULT = 1000
@@ -73,6 +75,8 @@ class ViewerWindow(QMainWindow):
         self._outlier_mask: pd.DataFrame | None = None
         self._mask_source = ""
         self._fit: pd.DataFrame | None = None
+        self._fit_axis: str | None = None
+        self._filled_mask: pd.DataFrame | None = None
         self._model: DataFrameModel | None = None
 
         # --- table toolbar ---
@@ -110,9 +114,28 @@ class ViewerWindow(QMainWindow):
         self.view.verticalHeader().setDefaultSectionSize(22)
         self.view.setAlternatingRowColors(True)
 
+        self.plot_widget = PlotWidget(
+            {
+                "y_column": texts.t("plot_y_column"),
+                "x_column": texts.t("plot_x_column"),
+                "save_plot": texts.t("plot_save"),
+                "no_numeric": texts.t("plot_no_numeric"),
+                "values": texts.t("plot_values"),
+                "outliers": texts.t("plot_outliers"),
+                "filled": texts.t("plot_filled"),
+                "spline": texts.t("plot_spline"),
+                "position": texts.t("plot_position"),
+            },
+            self,
+        )
+
+        self.data_tabs = QTabWidget(self)
+        self.data_tabs.addTab(self.view, texts.t("tab_tables"))
+        self.data_tabs.addTab(self.plot_widget, texts.t("tab_plot"))
+
         table_side = QVBoxLayout()
         table_side.addLayout(top)
-        table_side.addWidget(self.view, 1)
+        table_side.addWidget(self.data_tabs, 1)
 
         # --- global outliers block ---
         self.method = QComboBox(self)
@@ -341,13 +364,19 @@ class ViewerWindow(QMainWindow):
             )
         self._model = DataFrameModel(model_df, self, highlight=highlight)
         self.view.setModel(self._model)
-
+        self.plot_widget.set_data(
+            df, self._outlier_mask, self._fit, self._fit_axis,
+            self._filled_mask,
+        )
     def _mark_dirty(self) -> None:
         self.apply_button.setEnabled(True)
 
     def _drop_mask(self) -> None:
         self._outlier_mask = None
         self._mask_source = ""
+        self._fit = None
+        self._fit_axis = None
+        self.export_fit_button.setEnabled(False)
         self.delete_button.setEnabled(False)
         self.clear_mark_button.setEnabled(False)
         self.repeat_spline_button.setEnabled(False)
@@ -399,6 +428,10 @@ class ViewerWindow(QMainWindow):
             self.clean_status.setText(texts.t("spline_empty"))
             return
         self._fit = fit
+        self._fit_axis = self._spline_params().x_column
+        if residual_stats(fit).empty:
+            self.clean_status.setText(texts.t("spline_no_axis"))
+            return
         self.residuals_view.setModel(DataFrameModel(residual_stats(fit), self))
         self.export_fit_button.setEnabled(True)
         self.repeat_spline_button.setEnabled(not repeat)
@@ -449,6 +482,7 @@ class ViewerWindow(QMainWindow):
             self._current_df, self._outlier_mask
         )
         self._drop_mask()
+        self._filled_mask = None
         self.clean_status.setText(texts.t("deleted_outliers", count))
         self._mark_dirty()
         self._rebuild()
@@ -462,6 +496,7 @@ class ViewerWindow(QMainWindow):
             else texts.t("transpose")
         )
         self._drop_mask()
+        self._filled_mask = None
         self._refresh_columns()
         self._mark_dirty()
         self._rebuild()
@@ -495,6 +530,7 @@ class ViewerWindow(QMainWindow):
         )
         self.apply_button.setEnabled(False)
         self._drop_mask()
+        self._filled_mask = None
         self._fit = None
         self.export_fit_button.setEnabled(False)
         self.residuals_view.setModel(None)
@@ -504,6 +540,7 @@ class ViewerWindow(QMainWindow):
 
     # ------------------------------------------------------------------
     def _on_fill(self) -> None:
+        was_missing = self._current_df.isna()
         self._current_df, count, skipped = fill_missing(
             self._current_df,
             method=self.fill_method.currentData(),
@@ -511,6 +548,7 @@ class ViewerWindow(QMainWindow):
             limit=self.series_limit.value(),
             constant=self.constant.value(),
         )
+        self._filled_mask = was_missing & ~self._current_df.isna()
         text = texts.t("filled_cells", count)
         if skipped:
             text += texts.t("unfilled_cols", ", ".join(skipped))
@@ -523,5 +561,6 @@ class ViewerWindow(QMainWindow):
         self._current_df, count = drop_missing_rows(self._current_df, how=how)
         self.clean_status.setText(texts.t("dropped_rows", count))
         self._drop_mask()
+        self._filled_mask = None
         self._mark_dirty()
         self._rebuild()

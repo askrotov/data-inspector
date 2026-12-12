@@ -1,10 +1,8 @@
-﻿# Line endings. Batch files must keep CRLF, cmd.exe misbehaves with LF.
+# Line endings
 *.bat text eol=crlf
 *.cmd text eol=crlf
-*.sh  text eol=lf
 *.ps1 text eol=crlf
-
-# Source and docs are LF everywhere.
+*.sh  text eol=lf
 *.py   text eol=lf
 *.md   text eol=lf
 *.csv  text eol=lf
@@ -12,8 +10,6 @@
 *.cfg  text eol=lf
 *.yml  text eol=lf
 *.yaml text eol=lf
-
-# Binary.
 *.png  binary
 *.jpg  binary
 *.ico  binary

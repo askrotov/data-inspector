@@ -4,7 +4,7 @@
 ![Python](https://img.shields.io/badge/python-3.11%20%7C%203.12%20%7C%203.13%20%7C%203.14-blue)
 ![License](https://img.shields.io/badge/license-MIT-green)
 
-A desktop tool for inspecting a directory tree of tabular data files, loading the selected files into pandas, analyzing and cleaning them, and comparing statistics across processing stages. Built on PySide6, pandas, numpy, scipy and matplotlib. There is also a headless mode for scripts and cron jobs.
+A desktop tool for inspecting a directory tree of tabular data files, loading the selected files into pandas, analyzing and cleaning them, and comparing statistics across processing stages. Built on PySide6-Essentials, pandas, numpy, scipy and matplotlib. The Qt dependency is the slim Essentials package, so the installed environment stays around a tenth of the full Qt bundle, no WebEngine or other addons. There is also a headless mode for scripts and cron jobs.
 
 Visual tour with screenshots: docs/PRESENTATION.md
 
